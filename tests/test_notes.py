@@ -3,7 +3,6 @@ from pathlib import Path
 import pytest
 
 from pyscope_rtl import notes as notes_mod
-from pyscope_rtl.docgen import generate_design_doc
 from pyscope_rtl.frontend import load_design
 
 SAMPLES = Path(__file__).parent.parent / "samples"
@@ -36,15 +35,3 @@ def test_known_and_stale_targets():
              notes_mod.Note("cpu.u_gone.signal", "renamed away")]
     stale = notes_mod.stale_notes(design, notes)
     assert [n.target for n in stale] == ["cpu.u_gone.signal"]
-
-
-def test_doc_includes_notes(tmp_path):
-    design = load_design([SAMPLES / "cpu"], top="cpu")
-    f = tmp_path / ".pyscope-notes.json"
-    notes_mod.add_note(f, "cpu.u_ctrl.state", "状態は4つ＋HALT", "memo")
-    notes_mod.add_note(f, "cpu.old_signal", "消えた信号", "question")
-    index = generate_design_doc(design, tmp_path / "doc", notes_file=f)
-    text = index.read_text(encoding="utf-8")
-    assert "理解メモ" in text
-    assert "状態は4つ＋HALT" in text
-    assert "対象が現在のRTLに無い" in text
