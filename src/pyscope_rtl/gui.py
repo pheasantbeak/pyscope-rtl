@@ -3,19 +3,18 @@
 One IR, many views: every tab renders the same :class:`~.ir.Design`
 produced by :func:`~.frontend.load_design`, and every analysis result
 comes from :mod:`.analysis`.  This module contains presentation code
-only.  ``wave`` and ``sim`` are imported lazily so the GUI still starts
-when those optional modules are unavailable.
+only.  Waveform files are read only by the Why? dialog (via
+:mod:`.why`); there is no waveform viewer or simulator in the GUI.
 """
 from __future__ import annotations
 
 import math
 import os
 import sys
-import tempfile
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
-from PySide6.QtCore import QRect, QSize, Qt, QThread, Signal
+from PySide6.QtCore import QRect, QSize, Qt, Signal
 from PySide6.QtGui import (
     QAction,
     QBrush,
@@ -31,7 +30,7 @@ from PySide6.QtCore import QPointF
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
-    QDoubleSpinBox,
+    QDialog,
     QFileDialog,
     QGraphicsEllipseItem,
     QGraphicsLineItem,
@@ -50,7 +49,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
-    QScrollBar,
     QSpinBox,
     QSplitter,
     QTableWidget,
@@ -452,263 +450,6 @@ class SourceView(QPlainTextEdit):
             self.word_double_clicked.emit(word)
 
 
-class WaveCanvas(QWidget):
-    """Waveform painter; only the visible time range is drawn."""
-
-    cursor_moved = Signal(float)
-
-    LABEL_W = 190
-    ROW_H = 30
-    RULER_H = 22
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.waveform = None
-        self.enum_map: dict = {}
-        self.widths: dict[str, int] = {}
-        self.signals: list[str] = []
-        self.cursor_time: float = 0.0
-        self.markers: list[Optional[float]] = [None, None]
-        self.offset_time: float = 0.0  # time at left edge of plot area
-        self.px_per_unit: float = 4.0
-        self.setMinimumHeight(200)
-        self.setMouseTracking(True)
-        self._dragging = False
-
-    # -- geometry helpers -------------------------------------------------
-    def _plot_w(self) -> int:
-        return max(50, self.width() - self.LABEL_W)
-
-    def time_to_x(self, t: float) -> float:
-        return self.LABEL_W + (t - self.offset_time) * self.px_per_unit
-
-    def x_to_time(self, x: float) -> float:
-        return self.offset_time + (x - self.LABEL_W) / self.px_per_unit
-
-    def visible_range(self) -> tuple[float, float]:
-        return self.offset_time, self.x_to_time(self.width())
-
-    def end_time(self) -> float:
-        return float(getattr(self.waveform, "end_time", 0) or 0)
-
-    def fit(self):
-        end = self.end_time()
-        if end > 0:
-            self.px_per_unit = max(1e-9, self._plot_w() / end)
-            self.offset_time = 0.0
-        self.update()
-
-    def zoom(self, factor: float):
-        centre = self.x_to_time(self.LABEL_W + self._plot_w() / 2)
-        self.px_per_unit = min(1e6, max(1e-9, self.px_per_unit * factor))
-        self.offset_time = centre - (self._plot_w() / 2) / self.px_per_unit
-        self.update()
-
-    def set_cursor(self, t: float, emit: bool = True):
-        self.cursor_time = max(0.0, float(t))
-        if emit:
-            self.cursor_moved.emit(self.cursor_time)
-        self.update()
-
-    # -- mouse -------------------------------------------------------------
-    def mousePressEvent(self, event):  # noqa: N802
-        if event.position().x() < self.LABEL_W:
-            return
-        t = max(0.0, self.x_to_time(event.position().x()))
-        if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
-            self.markers[0] = t
-        elif event.modifiers() & Qt.KeyboardModifier.AltModifier:
-            self.markers[1] = t
-        else:
-            self._dragging = True
-            self.set_cursor(t)
-        self.update()
-
-    def mouseMoveEvent(self, event):  # noqa: N802
-        if self._dragging:
-            self.set_cursor(max(0.0, self.x_to_time(event.position().x())))
-
-    def mouseReleaseEvent(self, event):  # noqa: N802
-        self._dragging = False
-
-    def wheelEvent(self, event):  # noqa: N802
-        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
-            self.zoom(1.2 if event.angleDelta().y() > 0 else 1 / 1.2)
-        else:
-            step = (event.angleDelta().y() / 120.0) * self._plot_w() * 0.1
-            self.offset_time = max(0.0, self.offset_time - step / self.px_per_unit)
-            self.update()
-        event.accept()
-
-    # -- painting ------------------------------------------------------------
-    def _format(self, name, value) -> str:
-        fmt = getattr(self.waveform, "format_value", None)
-        if fmt is not None:
-            try:
-                return str(fmt(name, value, self.enum_map))
-            except Exception:
-                pass
-        return "" if value is None else str(value)
-
-    def _changes(self, name, t0, t1):
-        fn = getattr(self.waveform, "changes_in_range", None)
-        if fn is None:
-            return []
-        try:
-            return list(fn(name, t0, t1))
-        except Exception:
-            return []
-
-    def _value_at(self, name, t):
-        fn = getattr(self.waveform, "value_at", None)
-        if fn is None:
-            return None
-        try:
-            return fn(name, t)
-        except Exception:
-            return None
-
-    @staticmethod
-    def _is_one(value) -> Optional[bool]:
-        if isinstance(value, bool):
-            return value
-        if isinstance(value, int):
-            return value != 0
-        text = str(value).strip().lower()
-        if text in ("1", "1'b1", "true"):
-            return True
-        if text in ("0", "1'b0", "false"):
-            return False
-        return None
-
-    def paintEvent(self, event):  # noqa: N802
-        painter = QPainter(self)
-        painter.fillRect(self.rect(), COL_BG)
-        painter.setFont(QFont("sans", 8))
-        if self.waveform is None:
-            painter.setPen(COL_MUTED)
-            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter,
-                             "No waveform loaded — open a VCD file")
-            return
-        t0, t1 = self.visible_range()
-        # ruler
-        painter.setPen(COL_MUTED)
-        span = max(t1 - t0, 1e-9)
-        step = 10 ** math.floor(math.log10(span / 8)) if span > 0 else 1
-        if span / step > 16:
-            step *= 2
-        t = math.floor(t0 / step) * step
-        while t <= t1:
-            x = self.time_to_x(t)
-            if x >= self.LABEL_W:
-                painter.drawLine(int(x), self.RULER_H - 5, int(x), self.RULER_H)
-                painter.drawText(int(x) + 2, 2, 90, self.RULER_H - 4,
-                                 Qt.AlignmentFlag.AlignLeft, f"{t:g}")
-            t += step
-        painter.drawLine(self.LABEL_W, self.RULER_H, self.width(), self.RULER_H)
-
-        for row, name in enumerate(self.signals):
-            y = self.RULER_H + row * self.ROW_H
-            if y > self.height():
-                break
-            painter.setPen(COL_TEXT)
-            label = name if len(name) <= 34 else "…" + name[-33:]
-            painter.drawText(4, y, self.LABEL_W - 8, self.ROW_H,
-                             Qt.AlignmentFlag.AlignVCenter, label)
-            painter.setPen(_col("grid"))
-            painter.drawLine(0, y + self.ROW_H, self.width(), y + self.ROW_H)
-            width = self.widths.get(name, 1)
-            changes = self._changes(name, t0, t1)
-            # normalise to (time, value) pairs
-            points: list[tuple[float, object]] = []
-            initial = self._value_at(name, t0)
-            points.append((t0, initial))
-            for item in changes:
-                try:
-                    ct, cv = item[0], item[1]
-                except Exception:
-                    continue
-                if ct > t0:
-                    points.append((float(ct), cv))
-            points.append((t1, points[-1][1] if points else None))
-            if width <= 1:
-                self._paint_bit(painter, y, points)
-            else:
-                self._paint_bus(painter, y, name, points)
-
-        # markers + cursor
-        for marker, colour in zip(self.markers, (COL_GOOD, COL_WARN)):
-            if marker is not None:
-                x = self.time_to_x(marker)
-                if self.LABEL_W <= x <= self.width():
-                    painter.setPen(QPen(colour, 1, Qt.PenStyle.DashLine))
-                    painter.drawLine(int(x), self.RULER_H, int(x), self.height())
-        x = self.time_to_x(self.cursor_time)
-        if self.LABEL_W <= x <= self.width():
-            painter.setPen(QPen(COL_ACCENT, 1))
-            painter.drawLine(int(x), 0, int(x), self.height())
-            painter.setPen(COL_ACCENT)
-            painter.drawText(int(x) + 3, 2, 120, self.RULER_H,
-                             Qt.AlignmentFlag.AlignLeft, f"{self.cursor_time:g}")
-
-    def _paint_bit(self, painter, y, points):
-        hi, lo = y + 5, y + self.ROW_H - 6
-        painter.setPen(QPen(COL_GOOD, 1))
-        prev_x = prev_y = None
-        for i in range(len(points) - 1):
-            t, value = points[i]
-            t_next = points[i + 1][0]
-            x1 = max(self.LABEL_W, self.time_to_x(t))
-            x2 = min(self.width(), self.time_to_x(t_next))
-            one = self._is_one(value)
-            yy = hi if one else lo
-            if one is None:  # x/z
-                painter.setPen(QPen(COL_BAD, 1))
-                painter.drawLine(int(x1), (hi + lo) // 2, int(x2), (hi + lo) // 2)
-                painter.setPen(QPen(COL_GOOD, 1))
-            else:
-                if prev_y is not None and prev_y != yy:
-                    painter.drawLine(int(x1), prev_y, int(x1), yy)
-                painter.drawLine(int(x1), yy, int(x2), yy)
-            prev_x, prev_y = x2, yy
-
-    def _paint_bus(self, painter, y, name, points):
-        top, bottom = y + 5, y + self.ROW_H - 6
-        mid = (top + bottom) // 2
-        for i in range(len(points) - 1):
-            t, value = points[i]
-            t_next = points[i + 1][0]
-            x1 = max(self.LABEL_W, self.time_to_x(t))
-            x2 = min(self.width(), self.time_to_x(t_next))
-            if x2 - x1 < 2:
-                continue
-            painter.setPen(QPen(COL_ACCENT, 1))
-            painter.drawLine(int(x1), top, int(x2), top)
-            painter.drawLine(int(x1), bottom, int(x2), bottom)
-            painter.drawLine(int(x1), top, int(x1), bottom)
-            text = self._format(name, value)
-            if text and x2 - x1 > 24:
-                painter.setPen(COL_TEXT)
-                painter.drawText(int(x1) + 3, top, int(x2 - x1) - 6,
-                                 bottom - top, Qt.AlignmentFlag.AlignCenter,
-                                 text)
-
-
-class _SimWorker(QThread):
-    finished_result = Signal(object)
-    failed = Signal(str)
-
-    def __init__(self, fn: Callable, parent=None):
-        super().__init__(parent)
-        self._fn = fn
-
-    def run(self):  # noqa: D102
-        try:
-            self.finished_result.emit(self._fn())
-        except Exception as exc:  # surfaced in the Stim log
-            self.failed.emit(f"{type(exc).__name__}: {exc}")
-
-
 def _table(headers: list[str]) -> QTableWidget:
     table = QTableWidget(0, len(headers))
     table.setHorizontalHeaderLabels(headers)
@@ -736,6 +477,91 @@ def _fill_table(table: QTableWidget, rows: list[list[str]],
             table.setItem(r, c, item)
 
 
+class WhyDialog(QDialog):
+    """Standalone Why? dialog: signal + waveform file + time -> tree."""
+
+    def __init__(self, design, parent=None):
+        super().__init__(parent)
+        self.design = design
+        self.setWindowTitle("Why? — waveform cause trace")
+        self.resize(720, 520)
+        layout = QVBoxLayout(self)
+
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Signal:"))
+        self.signal_combo = QComboBox()
+        self.signal_combo.setEditable(True)
+        self.signal_combo.setMinimumWidth(320)
+        if design is not None:
+            names = sorted(
+                f"{inst.path}.{sig.name}"
+                for inst in design.all_instances() for sig in inst.signals)
+            self.signal_combo.addItems(names)
+        row.addWidget(self.signal_combo, 1)
+        layout.addLayout(row)
+
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Waveform:"))
+        self.wave_edit = QLineEdit()
+        self.wave_edit.setPlaceholderText("VCD / FSDB / SHM / FST file")
+        row.addWidget(self.wave_edit, 1)
+        browse = QPushButton("Browse…")
+        browse.clicked.connect(self._browse)
+        row.addWidget(browse)
+        layout.addLayout(row)
+
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Time:"))
+        self.time_spin = QSpinBox()
+        self.time_spin.setRange(0, 2_000_000_000)
+        row.addWidget(self.time_spin)
+        row.addWidget(QLabel("(waveform time units)"))
+        row.addStretch(1)
+        run = QPushButton("Why?")
+        run.clicked.connect(self._run)
+        row.addWidget(run)
+        close = QPushButton("Close")
+        close.clicked.connect(self.close)
+        row.addWidget(close)
+        layout.addLayout(row)
+
+        self.result = QPlainTextEdit()
+        self.result.setReadOnly(True)
+        self.result.setFont(QFont("monospace"))
+        layout.addWidget(self.result, 1)
+
+    def _browse(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Open waveform", "",
+            "Waveforms (*.vcd *.fsdb *.shm *.trn *.fst);;All (*)")
+        if path:
+            self.wave_edit.setText(path)
+
+    def _run(self):
+        signal = self.signal_combo.currentText().strip()
+        wave_path = self.wave_edit.text().strip()
+        if self.design is None or not signal or not wave_path:
+            self.result.setPlainText(
+                "Open a design first, then enter a signal and waveform.")
+            return
+        try:
+            from .wave import Waveform
+            from .wave_import import convert_waveform
+            from .why import explain, format_text
+
+            converted = convert_waveform(wave_path)
+            if not converted.ok:
+                self.result.setPlainText(converted.log)
+                return
+            wave = Waveform(str(converted.vcd_path))
+            node = explain(self.design, wave, signal,
+                           int(self.time_spin.value()))
+            self.result.setPlainText(
+                format_text(node, unit=wave.timescale_unit))
+        except Exception as exc:
+            self.result.setPlainText(f"error: {exc}")
+
+
 class MainWindow(QMainWindow):
     """Main window: hierarchy on the left, tabbed views in the centre."""
 
@@ -750,9 +576,6 @@ class MainWindow(QMainWindow):
         self.inputs: list[str] = []
         self.selected: Optional[Instance] = None
         self.fsms: list = []
-        self.waveform = None
-        self._sim_worker: Optional[_SimWorker] = None
-        self._stim_cycles = 16
 
         self._build_actions()
         self._build_layout()
@@ -779,6 +602,12 @@ class MainWindow(QMainWindow):
         self.top_combo.setMinimumWidth(160)
         self.top_combo.currentIndexChanged.connect(self._on_top_changed)
         toolbar.addWidget(self.top_combo)
+        analyze_menu = self.menuBar().addMenu("&Analyze")
+        why_action = QAction("&Why? (waveform cause trace)…", self)
+        why_action.triggered.connect(self._open_why_dialog)
+        analyze_menu.addAction(why_action)
+        toolbar.addSeparator()
+        toolbar.addAction(why_action)
         view_menu = self.menuBar().addMenu("&View")
         self._theme_actions = {}
         for name, label in (("light", "&Light theme"), ("dark", "&Dark theme")):
@@ -810,8 +639,6 @@ class MainWindow(QMainWindow):
             self._render_diagram(self.selected)
         if getattr(self, "fsm_combo", None) is not None:
             self._render_fsm()
-        if getattr(self, "wave_canvas", None) is not None:
-            self.wave_canvas.update()
         if getattr(self, "source_view", None) is not None:
             self.source_view.viewport().update()
             self.source_view._area.update()
@@ -846,7 +673,6 @@ class MainWindow(QMainWindow):
         self._build_diagram_tab()
         self._build_fsm_tab()
         self._build_source_tab()
-        self._build_wave_tab()
         self._build_trace_tab()
         self._build_pipeline_tab()
         self.cdc_table = _table(["Signal", "From clock", "To clock",
@@ -858,7 +684,6 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.diag_table, "Diagnostics")
         for table in (self.cdc_table, self.lint_table, self.diag_table):
             table.itemDoubleClicked.connect(self._on_table_double_click)
-        self._build_stim_tab()
         splitter.addWidget(self.tabs)
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 4)
@@ -881,8 +706,6 @@ class MainWindow(QMainWindow):
         self._render_overview()
         self._refresh_tables()
         self._refresh_fsm_combo()
-        self._refresh_stim()
-        self._refresh_wave_signal_choices()
         if self.design.tops:
             self.select_instance(self.design.tops[0])
         errors = sum(1 for d in self.design.diagnostics
@@ -893,50 +716,6 @@ class MainWindow(QMainWindow):
             f"{len(self.fsms)} FSM(s), {errors} error(s)")
         return self.design
 
-    def open_waveform(self, path: str):
-        """Load a waveform into the Wave tab.
-
-        FSDB / SHM / FST inputs are converted to VCD first via the
-        vendor tool (see wave_import.py); the conversion log is shown
-        in the status bar, failures raise RuntimeError with the log.
-        """
-        from .wave_import import convert_waveform
-
-        result = convert_waveform(path)
-        if not result.ok:
-            raise RuntimeError(result.log)
-        if result.format != "vcd":
-            self.statusBar().showMessage(
-                f"Converted {result.format.upper()} -> {result.vcd_path}")
-            path = str(result.vcd_path)
-        from . import wave as wave_mod  # lazy: optional module
-
-        self.waveform = wave_mod.Waveform(path)
-        self.wave_canvas.waveform = self.waveform
-        self.wave_canvas.enum_map = (
-            self.design.enum_map() if self.design else {})
-        self.wave_canvas.widths = self._signal_widths()
-        width_fn = getattr(self.waveform, "width", None)
-        if width_fn is not None:
-            for name in self.waveform.signals():
-                try:
-                    self.wave_canvas.widths[name] = int(width_fn(name))
-                except Exception:
-                    pass
-        self._refresh_wave_signal_choices()
-        if not self.wave_canvas.signals:
-            for name in list(self.waveform.signals())[:12]:
-                self.add_wave_signal(name)
-        self.wave_canvas.fit()
-        self._sync_wave_scroll()
-        self.statusBar().showMessage(f"Waveform: {path}")
-        return self.waveform
-
-    def add_wave_signal(self, name: str):
-        if name and name not in self.wave_canvas.signals:
-            self.wave_canvas.signals.append(name)
-            self.wave_list.addItem(QListWidgetItem(name))
-            self.wave_canvas.update()
 
     def select_instance(self, inst: Instance, drill: bool = False):
         self.selected = inst
@@ -956,6 +735,13 @@ class MainWindow(QMainWindow):
         return False
 
     # ------------------------------------------------------------ dialogs
+    def _open_why_dialog(self):
+        if self.design is None:
+            QMessageBox.information(
+                self, "pyscope-rtl", "Open a design first.")
+            return
+        WhyDialog(self.design, self).exec()
+
     def _open_files_dialog(self):
         files, _ = QFileDialog.getOpenFileNames(
             self, "Open SystemVerilog files", "",
@@ -1034,8 +820,6 @@ class MainWindow(QMainWindow):
             self.select_instance(inst, drill=True)
         if hit.loc and hit.loc.file:
             self.show_source(hit.loc)
-        if hit.kind in ("signal", "port", "fsm_state"):
-            self.add_wave_signal(hit.name)
 
     def _build_overview_tab(self):
         # Architecture map: the whole design on one screen, grouped by
@@ -1250,25 +1034,6 @@ class MainWindow(QMainWindow):
             return None
         return self.fsms[idx]
 
-    def _fsm_current_state(self, fsm) -> str:
-        if self.waveform is None or fsm is None:
-            return ""
-        name = f"{fsm.instance_path}.{fsm.state_signal}"
-        try:
-            names = list(self.waveform.signals())
-        except Exception:
-            names = []
-        match = name if name in names else next(
-            (n for n in names if n.endswith("." + fsm.state_signal)), "")
-        if not match:
-            return ""
-        try:
-            value = self.waveform.value_at(match, self.wave_canvas.cursor_time)
-            return str(self.waveform.format_value(
-                match, value,
-                self.design.enum_map() if self.design else {}))
-        except Exception:
-            return ""
 
     def _render_fsm(self):
         scene = self.fsm_scene
@@ -1281,7 +1046,7 @@ class MainWindow(QMainWindow):
             scene.addItem(text)
             _fill_table(self.fsm_table, [])
             return
-        current = self._fsm_current_state(fsm)
+        current = ""
         states = list(fsm.states)
         radius = max(150.0, 55.0 * len(states))
         centres: dict[str, tuple[float, float]] = {}
@@ -1359,177 +1124,18 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.source_tab, "Source")
 
     def _on_source_word(self, word: str):
-        if self.waveform is None:
+        if self.design is None:
             return
-        try:
-            names = list(self.waveform.signals())
-        except Exception:
+        hits = [h for h in analysis.search_design(self.design, word)
+                if h.kind in ("signal", "port")
+                and h.name.rpartition(".")[2] == word]
+        if not hits:
             return
-        match = next((n for n in names
-                      if n == word or n.endswith("." + word)), "")
-        if match:
-            self.add_wave_signal(match)
-            self.statusBar().showMessage(f"Added {match} to Wave")
-
-    # ------------------------------------------------------------ wave
-    def _build_wave_tab(self):
-        self.wave_tab = QWidget()
-        layout = QVBoxLayout(self.wave_tab)
-        bar = QHBoxLayout()
-        open_btn = QPushButton("Open Waveform (VCD/FSDB/SHM)…")
-        open_btn.clicked.connect(self._open_wave_dialog)
-        self.wave_signal_combo = QComboBox()
-        self.wave_signal_combo.setEditable(True)
-        self.wave_signal_combo.setMinimumWidth(260)
-        add_btn = QPushButton("Add signal")
-        add_btn.clicked.connect(
-            lambda: self.add_wave_signal(self.wave_signal_combo.currentText()))
-        remove_btn = QPushButton("Remove")
-        remove_btn.clicked.connect(self._remove_wave_signal)
-        why_btn = QPushButton("Why?")
-        why_btn.setToolTip("Explain the selected signal at the cursor time")
-        why_btn.clicked.connect(self._explain_wave_signal)
-        for widget in (open_btn, self.wave_signal_combo, add_btn, remove_btn,
-                       why_btn):
-            bar.addWidget(widget)
-        bar.addStretch(1)
-        layout.addLayout(bar)
-
-        bar2 = QHBoxLayout()
-        for label, slot in (("Zoom +", lambda: self._wave_zoom(1.4)),
-                            ("Zoom −", lambda: self._wave_zoom(1 / 1.4)),
-                            ("Fit", self._wave_fit),
-                            ("Marker 1", lambda: self._set_marker(0)),
-                            ("Marker 2", lambda: self._set_marker(1))):
-            btn = QPushButton(label)
-            btn.clicked.connect(slot)
-            bar2.addWidget(btn)
-        self.wave_cursor_label = QLabel("cursor: 0")
-        self.wave_delta_label = QLabel("Δ: –")
-        bar2.addWidget(self.wave_cursor_label)
-        bar2.addWidget(self.wave_delta_label)
-        bar2.addStretch(1)
-        layout.addLayout(bar2)
-
-        body = QHBoxLayout()
-        self.wave_list = QListWidget()
-        self.wave_list.setMaximumWidth(240)
-        self.wave_canvas = WaveCanvas()
-        self.wave_canvas.cursor_moved.connect(self._on_wave_cursor)
-        body.addWidget(self.wave_list)
-        body.addWidget(self.wave_canvas, 1)
-        layout.addLayout(body, 1)
-        self.wave_scroll = QScrollBar(Qt.Orientation.Horizontal)
-        self.wave_scroll.valueChanged.connect(self._on_wave_scroll)
-        layout.addWidget(self.wave_scroll)
-        hint = QLabel("Click/drag: cursor · Shift+click: marker 1 · "
-                      "Alt+click: marker 2 · Ctrl+wheel: zoom")
-        hint.setStyleSheet("color: #9aa3b2")
-        layout.addWidget(hint)
-        self.tabs.addTab(self.wave_tab, "Wave")
-
-    def _signal_widths(self) -> dict[str, int]:
-        widths: dict[str, int] = {}
-        if self.design is not None:
-            for inst in self.design.all_instances():
-                for sig in inst.signals:
-                    widths[f"{inst.path}.{sig.name}"] = sig.width
-                for port in inst.ports:
-                    widths[f"{inst.path}.{port.name}"] = port.width
-        return widths
-
-    def _refresh_wave_signal_choices(self):
-        current = self.wave_signal_combo.currentText()
-        self.wave_signal_combo.clear()
-        names: list[str] = []
-        if self.waveform is not None:
-            try:
-                names = list(self.waveform.signals())
-            except Exception:
-                names = []
-        if not names and self.design is not None:
-            names = sorted(self._signal_widths())
-        self.wave_signal_combo.addItems(names)
-        if current:
-            self.wave_signal_combo.setCurrentText(current)
-
-    def _open_wave_dialog(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Open waveform", "",
-            "Waveforms (*.vcd *.fsdb *.shm *.trn *.fst);;All (*)")
-        if path:
-            try:
-                self.open_waveform(path)
-            except Exception as exc:
-                QMessageBox.warning(self, "pyscope-rtl",
-                                    f"Could not open waveform:\n{exc}")
-
-    def _explain_wave_signal(self):
-        item = self.wave_list.currentItem()
-        name = item.text() if item else self.wave_signal_combo.currentText()
-        if self.design is None or self.waveform is None or not name:
-            QMessageBox.information(
-                self, "pyscope-rtl",
-                "Open a design and a waveform, then select a signal.")
-            return
-        from .why import explain, format_text
-
-        node = explain(self.design, self.waveform, name,
-                       int(self.wave_canvas.cursor_time))
-        # Pull every driver in the tree into the wave view.
-        stack = [node]
-        while stack:
-            cur = stack.pop()
-            self.add_wave_signal(cur.signal)
-            stack.extend(cur.drivers)
-        QMessageBox.information(
-            self, f"Why {name}?",
-            format_text(node, unit=self.waveform.timescale_unit))
-
-    def _remove_wave_signal(self):
-        item = self.wave_list.currentItem()
-        if item is None:
-            return
-        name = item.text()
-        self.wave_list.takeItem(self.wave_list.row(item))
-        if name in self.wave_canvas.signals:
-            self.wave_canvas.signals.remove(name)
-        self.wave_canvas.update()
-
-    def _wave_zoom(self, factor):
-        self.wave_canvas.zoom(factor)
-        self._sync_wave_scroll()
-
-    def _wave_fit(self):
-        self.wave_canvas.fit()
-        self._sync_wave_scroll()
-
-    def _set_marker(self, index):
-        self.wave_canvas.markers[index] = self.wave_canvas.cursor_time
-        self._update_delta()
-        self.wave_canvas.update()
-
-    def _update_delta(self):
-        m1, m2 = self.wave_canvas.markers
-        if m1 is not None and m2 is not None:
-            self.wave_delta_label.setText(f"Δ: {abs(m2 - m1):g}")
-        else:
-            self.wave_delta_label.setText("Δ: –")
-
-    def _on_wave_cursor(self, t: float):
-        self.wave_cursor_label.setText(f"cursor: {t:g}")
-        self._render_fsm()  # keep FSM current-state highlight in sync
-
-    def _sync_wave_scroll(self):
-        end = int(self.wave_canvas.end_time())
-        self.wave_scroll.blockSignals(True)
-        self.wave_scroll.setRange(0, max(0, end))
-        self.wave_scroll.setValue(int(self.wave_canvas.offset_time))
-        self.wave_scroll.blockSignals(False)
-
-    def _on_wave_scroll(self, value: int):
-        self.wave_canvas.offset_time = float(value)
-        self.wave_canvas.update()
+        info = analysis.signal_info(self.design, hits[0].name)
+        clock = f", clk {info.clock}" if info.clock else ""
+        self.statusBar().showMessage(
+            f"{info.signal}: {info.width} bit{clock}, "
+            f"{len(info.drivers)} driver(s), {len(info.loads)} load(s)")
 
     # ------------------------------------------------------------ trace
     def _build_trace_tab(self):
@@ -1649,147 +1255,21 @@ class MainWindow(QMainWindow):
             if current:
                 combo.setCurrentText(current)
 
+    def _signal_widths(self) -> dict[str, int]:
+        widths: dict[str, int] = {}
+        if self.design is not None:
+            for inst in self.design.all_instances():
+                for sig in inst.signals:
+                    widths[f"{inst.path}.{sig.name}"] = sig.width
+                for port in inst.ports:
+                    widths[f"{inst.path}.{port.name}"] = port.width
+        return widths
+
     def _on_table_double_click(self, item):
         first = item.tableWidget().item(item.row(), 0)
         loc = first.data(Qt.ItemDataRole.UserRole) if first else None
         if loc and loc[0]:
             self.show_source(SourceLoc(file=loc[0], line=loc[1]))
-
-    # ------------------------------------------------------------ stim
-    def _build_stim_tab(self):
-        self.stim_tab = QWidget()
-        layout = QVBoxLayout(self.stim_tab)
-        bar = QHBoxLayout()
-        bar.addWidget(QLabel("Clock:"))
-        self.stim_clock = QComboBox()
-        self.stim_clock.setEditable(True)
-        bar.addWidget(self.stim_clock)
-        bar.addWidget(QLabel("Reset:"))
-        self.stim_reset = QComboBox()
-        self.stim_reset.setEditable(True)
-        bar.addWidget(self.stim_reset)
-        add_cycle = QPushButton("Add cycle")
-        add_cycle.clicked.connect(self._stim_add_cycle)
-        bar.addWidget(add_cycle)
-        self.stim_run_btn = QPushButton("Run simulation")
-        self.stim_run_btn.clicked.connect(self._run_stim)
-        bar.addWidget(self.stim_run_btn)
-        bar.addStretch(1)
-        layout.addLayout(bar)
-        layout.addWidget(QLabel(
-            "Per-cycle input values (decimal or 0x…); clock/reset are "
-            "generated automatically when named above."))
-        self.stim_table = QTableWidget(0, self._stim_cycles)
-        self.stim_table.setHorizontalHeaderLabels(
-            [str(i) for i in range(self._stim_cycles)])
-        layout.addWidget(self.stim_table)
-        self.stim_log = QPlainTextEdit()
-        self.stim_log.setReadOnly(True)
-        self.stim_log.setFont(MONO)
-        layout.addWidget(self.stim_log)
-        self.tabs.addTab(self.stim_tab, "Stim")
-
-    def _top(self) -> Optional[Instance]:
-        if self.design is None:
-            return None
-        if self.selected is not None and self.selected in self.design.tops:
-            return self.selected
-        return self.design.top
-
-    def _refresh_stim(self):
-        top = self._top()
-        inputs = [p for p in (top.ports if top else [])
-                  if p.direction in ("in", "inout")]
-        self.stim_table.setRowCount(len(inputs))
-        self.stim_table.setVerticalHeaderLabels(
-            [f"{p.name} [{p.width}]" for p in inputs])
-        for r in range(len(inputs)):
-            for c in range(self.stim_table.columnCount()):
-                if self.stim_table.item(r, c) is None:
-                    self.stim_table.setItem(r, c, QTableWidgetItem("0"))
-        names = [p.name for p in inputs]
-        for combo, guesses in ((self.stim_clock, ("clk", "clock")),
-                               (self.stim_reset, ("rst", "reset", "rst_n"))):
-            combo.clear()
-            combo.addItems([""] + names)
-            for guess in guesses:
-                if guess in names:
-                    combo.setCurrentText(guess)
-                    break
-
-    def _stim_add_cycle(self):
-        col = self.stim_table.columnCount()
-        self.stim_table.setColumnCount(col + 1)
-        self.stim_table.setHorizontalHeaderItem(
-            col, QTableWidgetItem(str(col)))
-        for r in range(self.stim_table.rowCount()):
-            self.stim_table.setItem(r, col, QTableWidgetItem("0"))
-
-    @staticmethod
-    def _parse_value(text: str) -> int:
-        text = (text or "0").strip().replace("_", "")
-        try:
-            return int(text, 0)
-        except ValueError:
-            return 0
-
-    def _run_stim(self):
-        top = self._top()
-        if top is None or self.design is None:
-            self.stim_log.setPlainText("Load a design first.")
-            return
-        try:
-            from . import sim as sim_mod  # lazy: optional module
-        except Exception as exc:
-            self.stim_log.setPlainText(
-                f"Simulation module unavailable: {exc}")
-            return
-        inputs = []
-        ports = [p for p in top.ports if p.direction in ("in", "inout")]
-        for r, port in enumerate(ports):
-            values = [self._parse_value(
-                self.stim_table.item(r, c).text()
-                if self.stim_table.item(r, c) else "0")
-                for c in range(self.stim_table.columnCount())]
-            inputs.append(sim_mod.StimSignal(port.name, port.width, values))
-        outputs = [p.name for p in top.ports if p.direction == "out"]
-        sources = list(self.design.files)
-        workdir = tempfile.mkdtemp(prefix="pyscope-stim-")
-        clock = self.stim_clock.currentText().strip() or "clk"
-        reset = self.stim_reset.currentText().strip()
-        self.stim_run_btn.setEnabled(False)
-        self.stim_log.setPlainText("Running simulation…")
-
-        def job():
-            return sim_mod.run_stim(sources, top.module, inputs, outputs,
-                                    workdir, clock=clock, reset=reset)
-
-        worker = _SimWorker(job, self)
-        self._sim_worker = worker
-        worker.finished_result.connect(self._on_stim_done)
-        worker.failed.connect(
-            lambda msg: self._on_stim_done(None, error=msg))
-        worker.start()
-
-    def _on_stim_done(self, result, error: str = ""):
-        self.stim_run_btn.setEnabled(True)
-        if error or result is None:
-            self.stim_log.setPlainText(f"Simulation failed: {error}")
-            return
-        log = getattr(result, "log", "") or ""
-        command = getattr(result, "command", "")
-        self.stim_log.setPlainText(
-            (f"$ {command}\n" if command else "") + log)
-        if getattr(result, "ok", False) and \
-                getattr(result, "waveform_path", ""):
-            try:
-                self.open_waveform(result.waveform_path)
-                self.tabs.setCurrentWidget(self.wave_tab)
-            except Exception as exc:
-                self.stim_log.appendPlainText(
-                    f"Could not load resulting waveform: {exc}")
-        elif not getattr(result, "ok", False):
-            self.stim_log.appendPlainText("Simulation did not succeed.")
 
 
 def main(argv: Optional[list[str]] = None) -> int:
