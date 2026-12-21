@@ -1386,7 +1386,11 @@ class MainWindow(QMainWindow):
             lambda: self.add_wave_signal(self.wave_signal_combo.currentText()))
         remove_btn = QPushButton("Remove")
         remove_btn.clicked.connect(self._remove_wave_signal)
-        for widget in (open_btn, self.wave_signal_combo, add_btn, remove_btn):
+        why_btn = QPushButton("Why?")
+        why_btn.setToolTip("Explain the selected signal at the cursor time")
+        why_btn.clicked.connect(self._explain_wave_signal)
+        for widget in (open_btn, self.wave_signal_combo, add_btn, remove_btn,
+                       why_btn):
             bar.addWidget(widget)
         bar.addStretch(1)
         layout.addLayout(bar)
@@ -1459,6 +1463,28 @@ class MainWindow(QMainWindow):
             except Exception as exc:
                 QMessageBox.warning(self, "pyscope-rtl",
                                     f"Could not open waveform:\n{exc}")
+
+    def _explain_wave_signal(self):
+        item = self.wave_list.currentItem()
+        name = item.text() if item else self.wave_signal_combo.currentText()
+        if self.design is None or self.waveform is None or not name:
+            QMessageBox.information(
+                self, "pyscope-rtl",
+                "Open a design and a waveform, then select a signal.")
+            return
+        from .why import explain, format_text
+
+        node = explain(self.design, self.waveform, name,
+                       int(self.wave_canvas.cursor_time))
+        # Pull every driver in the tree into the wave view.
+        stack = [node]
+        while stack:
+            cur = stack.pop()
+            self.add_wave_signal(cur.signal)
+            stack.extend(cur.drivers)
+        QMessageBox.information(
+            self, f"Why {name}?",
+            format_text(node, unit=self.waveform.timescale_unit))
 
     def _remove_wave_signal(self):
         item = self.wave_list.currentItem()
