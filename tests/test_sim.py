@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import stat
+import sys
 from pathlib import Path
 
 from pyscope_rtl import sim
@@ -111,6 +112,12 @@ def test_run_stim_missing_tools_still_writes_files(tmp_path, monkeypatch):
 
 
 def _fake_tool(path: Path, body: str) -> Path:
+    if sys.platform == "win32":
+        script = path.with_suffix(".py")
+        script.write_text(body)
+        bat = path.with_suffix(".bat")
+        bat.write_text(f'@"{sys.executable}" "{script}" %*\r\n')
+        return bat
     path.write_text("#!/usr/bin/env python3\n" + body)
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     return path
@@ -153,8 +160,12 @@ def test_run_testbench_verilator_flow(tmp_path, monkeypatch):
         "mdir = sys.argv[sys.argv.index('--Mdir') + 1]\n"
         "os.makedirs(mdir, exist_ok=True)\n"
         "exe = os.path.join(mdir, 'sim')\n"
-        "open(exe, 'w').write('#!/bin/sh\\necho verilated ran\\ntouch dump.fst\\n')\n"
-        "os.chmod(exe, 0o755)\n"
+        "import sys as _s\n"
+        "if _s.platform == 'win32':\n"
+        "    open(exe + '.bat', 'w').write('@echo verilated ran\\r\\n@type nul > dump.fst\\r\\n')\n"
+        "else:\n"
+        "    open(exe, 'w').write('#!/bin/sh\\necho verilated ran\\ntouch dump.fst\\n')\n"
+        "    os.chmod(exe, 0o755)\n"
         "print('verilator build ok')\n",
     )
     monkeypatch.setattr(
@@ -169,4 +180,4 @@ def test_run_testbench_verilator_flow(tmp_path, monkeypatch):
     assert "--top-module" in result.command
     assert "verilated ran" in result.log
     assert result.waveform_path == workdir / "dump.fst"
-    assert os.access(workdir / "obj_dir" / "sim", os.X_OK)
+    assert os.access(workdir / "obj_dir" / "sim", os.X_OK) or sys.platform == "win32"
