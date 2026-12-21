@@ -238,6 +238,23 @@ def tool_signal_info(files: list[str], signal: str) -> dict[str, Any]:
     }
 
 
+def tool_why(files: list[str], signal: str, wave_file: str,
+             time: int, depth: int = 4) -> dict[str, Any]:
+    """Explain why a signal has its value at a waveform time."""
+    from .wave import Waveform
+    from .wave_import import convert_waveform
+    from .why import explain, format_text
+
+    design = _load(files)
+    result = convert_waveform(wave_file)
+    if not result.ok:
+        raise ValueError(result.log)
+    wave = Waveform(str(result.vcd_path))
+    node = explain(design, wave, signal, time, depth=depth)
+    return {"tree": node.to_dict(),
+            "text": format_text(node, unit=wave.timescale_unit)}
+
+
 def tool_diagram(files: list[str], instance: str = "") -> dict[str, Any]:
     """Block-diagram summary (boxes/edges) for one instance, built from the IR.
 
@@ -484,6 +501,13 @@ def build_server():
         """Width, kind, clock domain, drivers and loads of one
         hierarchical signal."""
         return tool_signal_info(files, signal)
+
+    @server.tool()
+    def why(files: list[str], signal: str, wave_file: str,
+            time: int, depth: int = 4) -> dict[str, Any]:
+        """Explain why a signal has its value at a waveform time:
+        driver tree with values at the deciding moment."""
+        return tool_why(files, signal, wave_file, time, depth=depth)
 
     @server.tool()
     def diagram(files: list[str], instance: str = "") -> dict[str, Any]:
