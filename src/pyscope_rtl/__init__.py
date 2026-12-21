@@ -1,4 +1,4 @@
-"""pyscope-rtl: SystemVerilog block diagrams, FSMs, waveforms and analyses.
+"""pyscope-rtl: SystemVerilog block diagrams, FSMs and analyses.
 
 One IR (see ir.py), many views: GUI, CLI and MCP all read the same
 elaborated design produced by the pyslang frontend.
