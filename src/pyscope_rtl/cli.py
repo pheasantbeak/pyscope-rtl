@@ -15,7 +15,7 @@ from .ir import Design
 
 app = typer.Typer(
     name="pyscope-rtl",
-    help="Read SystemVerilog and show block diagrams, FSMs, waveforms and analyses.",
+    help="Read SystemVerilog and show block diagrams, FSMs and analyses.",
     no_args_is_help=True,
 )
 
@@ -209,29 +209,6 @@ def diagnostics(files: list[str] = FilesArg, top: str = TopOpt, as_json: bool = 
 
 
 @app.command()
-def sim(
-    files: list[str] = FilesArg,
-    top: str = TopOpt,
-    engine: str = typer.Option("auto", "--engine", help="auto | verilator | icarus"),
-    workdir: Path = typer.Option(Path("sim_work"), "--workdir"),
-):
-    """Run a testbench with Verilator or Icarus Verilog."""
-    from .sim import run_testbench
-    from .loader import resolve_inputs
-
-    spec = resolve_inputs(files)
-    top_name = top
-    if not top_name:
-        design = _load(files, top)
-        top_name = design.top.module if design.top else ""
-    result = run_testbench(spec.files, top_name, workdir, engine=engine)
-    typer.echo(result.log)
-    if result.waveform_path:
-        typer.echo(f"waveform: {result.waveform_path}")
-    raise typer.Exit(code=0 if result.ok else 1)
-
-
-@app.command()
 def search(
     query: str = typer.Argument(..., help="name fragment to search for"),
     files: list[str] = typer.Argument(..., help="SV files/folders/filelists"),
@@ -295,53 +272,6 @@ def why(
     node = explain(design, wave, signal, time, depth=depth)
     _emit(node.to_dict(), as_json,
           format_text(node, unit=wave.timescale_unit))
-
-
-@app.command()
-def doc(
-    files: list[str] = typer.Argument(..., help="SV files/folders/filelists"),
-    top: str = typer.Option("", "--top", help="top module name"),
-    output: Path = typer.Option(Path("design-doc"), "-o", "--output",
-                                 help="output directory"),
-    notes: Path = typer.Option(Path(".pyscope-notes.json"), "--notes",
-                                help="notes file to include if it exists"),
-):
-    """Generate a design document (Markdown + SVG diagrams)."""
-    from .docgen import generate_design_doc
-
-    design = load_design(files, top=top)
-    index = generate_design_doc(design, output, notes_file=notes)
-    typer.echo(f"design document: {index}")
-
-
-@app.command("convert-wave")
-def convert_wave(
-    input_path: Path = typer.Argument(..., help="FSDB / SHM(.shm dir or .trn) / FST file"),
-    output: Optional[Path] = typer.Option(None, "-o", "--output", help="output VCD path"),
-    scope: str = typer.Option("", "--scope", help="scope to convert (SHM)"),
-    begin: str = typer.Option("", "--begin", help="start time, e.g. 2ns"),
-    end: str = typer.Option("", "--end", help="end time, e.g. 5ns"),
-    cmd: str = typer.Option(
-        "", "--cmd", help="command template with {input} {output} {scope} {begin} {end}"
-    ),
-    force: bool = typer.Option(False, "--force", help="ignore cached conversion"),
-):
-    """Convert FSDB/SHM/FST waveforms to VCD via the vendor tool."""
-    from .wave_import import convert_waveform
-
-    result = convert_waveform(
-        input_path,
-        output=output,
-        scope=scope,
-        begin=begin,
-        end=end,
-        command_template=cmd,
-        force=force,
-    )
-    typer.echo(result.log)
-    if result.ok and result.vcd_path:
-        typer.echo(f"VCD: {result.vcd_path}")
-    raise typer.Exit(code=0 if result.ok else 1)
 
 
 note_app = typer.Typer(help="Bookmarks/memos attached to hierarchical names.")
