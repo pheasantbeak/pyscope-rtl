@@ -69,8 +69,8 @@ def test_main_window_opens_design(app, tmp_path):
         assert len(window.fsm_scene.items()) > 0
         # all tabs present
         labels = [window.tabs.tabText(i) for i in range(window.tabs.count())]
-        for expected in ("Diagram", "FSM", "Source", "Wave", "Trace",
-                         "Pipeline", "CDC", "Lint", "Diagnostics", "Stim"):
+        for expected in ("Overview", "Diagram", "FSM", "Source", "Trace",
+                         "Pipeline", "CDC", "Lint", "Diagnostics"):
             assert expected in labels
         # drill into the child and render its diagram + source jump
         child = design.tops[0].children[0]
@@ -79,8 +79,9 @@ def test_main_window_opens_design(app, tmp_path):
         assert len(window.diagram_scene.items()) > 0
         assert window.show_source(child.loc)
         assert window.source_view.toPlainText()
-        # stim table has rows for top inputs
-        assert window.stim_table.rowCount() >= 1
+        # cut features stay cut
+        for gone in ("Wave", "Stim"):
+            assert gone not in labels
     finally:
         window.close()
         app.processEvents()
