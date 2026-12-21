@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "pyscope-rtl"
 version = "0.1.0"
-description = "Read SystemVerilog and show block diagrams, FSMs, waveforms and analyses in one window (Python-based RTLScope-like tool)"
+description = "Read SystemVerilog and show block diagrams, FSMs and analyses in one window (Python-based RTLScope-like tool)"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -18,8 +18,7 @@ dependencies = [
 [project.optional-dependencies]
 gui = ["PySide6>=6.6"]
 mcp = ["mcp>=1.0"]
-sim = ["cocotb>=1.8"]
-all = ["PySide6>=6.6", "mcp>=1.0", "cocotb>=1.8"]
+all = ["PySide6>=6.6", "mcp>=1.0"]
 dev = ["pytest>=8.0"]
 
 [project.scripts]
