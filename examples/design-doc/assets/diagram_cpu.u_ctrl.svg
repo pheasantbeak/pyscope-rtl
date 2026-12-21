@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="320" viewBox="0 0 780 320" font-family="sans-serif" font-size="12">
+<rect width="780" height="320" fill="white"/>
+<text x="30" y="30" font-size="15" font-weight="bold">cpu.u_ctrl (control)</text>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#555"/></marker></defs>
+<polyline points="480.0,77.0 494.0,77.0 494.0,262.0 286.0,262.0 286.0,137.5 300.0,137.5" fill="none" stroke="#b06030" stroke-width="1.2" marker-end="url(#arrow)"/>
+<polyline points="210.0,149.0 300.0,149.0" fill="none" stroke="#555" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#arrow)"/>
+<polyline points="210.0,221.0 271.5,221.0 271.5,160.5 300.0,160.5" fill="none" stroke="#555" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#arrow)"/>
+<polyline points="480.0,149.0 494.0,149.0 494.0,276.0 286.0,276.0 286.0,84.7 300.0,84.7" fill="none" stroke="#b06030" stroke-width="1.2" marker-end="url(#arrow)"/>
+<polyline points="210.0,77.0 238.5,77.0 238.5,69.3 300.0,69.3" fill="none" stroke="#555" stroke-width="1.2" marker-end="url(#arrow)"/>
+<polyline points="480.0,65.5 514.0,65.5 514.0,77.0 570.0,77.0" fill="none" stroke="#555" stroke-width="1.2" marker-end="url(#arrow)"/>
+<polyline points="480.0,88.5 536.0,88.5 536.0,149.0 570.0,149.0" fill="none" stroke="#555" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="357.0" y="249.0" width="66.0" height="13" fill="white" fill-opacity="0.85"/>
+<text x="390.0" y="259.0" text-anchor="middle" font-size="10.5" fill="#333">next_state</text>
+<rect x="243.7" y="136.0" width="22.6" height="13" fill="white" fill-opacity="0.85"/>
+<text x="255.0" y="146.0" text-anchor="middle" font-size="10.5" fill="#333">clk</text>
+<rect x="254.0" y="177.8" width="35.0" height="13" fill="white" fill-opacity="0.85"/>
+<text x="271.5" y="187.8" text-anchor="middle" font-size="10.5" fill="#333">rst_n</text>
+<rect x="372.5" y="263.0" width="35.0" height="13" fill="white" fill-opacity="0.85"/>
+<text x="390.0" y="273.0" text-anchor="middle" font-size="10.5" fill="#333">state</text>
+<rect x="230.3" y="60.2" width="16.4" height="13" fill="white" fill-opacity="0.85"/>
+<text x="238.5" y="70.2" text-anchor="middle" font-size="10.5" fill="#333">op</text>
+<rect x="490.3" y="58.2" width="47.4" height="13" fill="white" fill-opacity="0.85"/>
+<text x="514.0" y="68.2" text-anchor="middle" font-size="10.5" fill="#333">ir_load</text>
+<rect x="515.4" y="105.8" width="41.2" height="13" fill="white" fill-opacity="0.85"/>
+<text x="536.0" y="115.8" text-anchor="middle" font-size="10.5" fill="#333">pc_inc</text>
+<rect x="30.0" y="126.0" width="180" height="46" rx="20" fill="#e8f4e8" stroke="#446" stroke-width="1.2"/>
+<text x="120.0" y="145.0" text-anchor="middle" font-weight="bold">clk</text>
+<text x="120.0" y="162.0" text-anchor="middle" fill="#555">in [1]</text>
+<rect x="30.0" y="198.0" width="180" height="46" rx="20" fill="#e8f4e8" stroke="#446" stroke-width="1.2"/>
+<text x="120.0" y="217.0" text-anchor="middle" font-weight="bold">rst_n</text>
+<text x="120.0" y="234.0" text-anchor="middle" fill="#555">in [1]</text>
+<rect x="30.0" y="54.0" width="180" height="46" rx="20" fill="#e8f4e8" stroke="#446" stroke-width="1.2"/>
+<text x="120.0" y="73.0" text-anchor="middle" font-weight="bold">op</text>
+<text x="120.0" y="90.0" text-anchor="middle" fill="#555">in [8]</text>
+<rect x="570.0" y="54.0" width="180" height="46" rx="20" fill="#f4e8e8" stroke="#446" stroke-width="1.2"/>
+<text x="660.0" y="73.0" text-anchor="middle" font-weight="bold">ir_load</text>
+<text x="660.0" y="90.0" text-anchor="middle" fill="#555">out [1]</text>
+<rect x="570.0" y="126.0" width="180" height="46" rx="20" fill="#f4e8e8" stroke="#446" stroke-width="1.2"/>
+<text x="660.0" y="145.0" text-anchor="middle" font-weight="bold">pc_inc</text>
+<text x="660.0" y="162.0" text-anchor="middle" fill="#555">out [1]</text>
+<rect x="300.0" y="126.0" width="180" height="46" rx="4" fill="#fff3d6" stroke="#446" stroke-width="1.2"/>
+<text x="390.0" y="145.0" text-anchor="middle" font-weight="bold">always_ff @(clk)</text>
+<text x="390.0" y="162.0" text-anchor="middle" fill="#555">state</text>
+<rect x="300.0" y="54.0" width="180" height="46" rx="4" fill="#f3e8f8" stroke="#446" stroke-width="1.2"/>
+<text x="390.0" y="73.0" text-anchor="middle" font-weight="bold">always_comb</text>
+<text x="390.0" y="90.0" text-anchor="middle" fill="#555">next_state, ir_load, pc_inc</text>
+</svg>
