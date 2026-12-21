@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="580" height="580" viewBox="0 0 580 580" font-family="sans-serif" font-size="12">
+<rect width="580" height="580" fill="white"/>
+<text x="16" y="24" font-size="15" font-weight="bold">cpu.u_ctrl.state</text>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#555"/></marker></defs>
+<line x1="290.0" y1="80.0" x2="489.7218684219822" y2="225.10643118126103" stroke="#555" marker-end="url(#arrow)"/>
+<line x1="489.7218684219822" y1="225.10643118126103" x2="413.4349029814193" y2="459.89356881873897" stroke="#555" marker-end="url(#arrow)"/>
+<line x1="413.4349029814193" y1="459.89356881873897" x2="90.27813157801774" y2="225.1064311812611" stroke="#555" marker-end="url(#arrow)"/>
+<text x="251.85651727971853" y="338.5" text-anchor="middle" fill="#333">(op == OP_HLT)</text>
+<line x1="413.4349029814193" y1="459.89356881873897" x2="166.56509701858067" y2="459.89356881873897" stroke="#555" marker-end="url(#arrow)"/>
+<text x="290.0" y="455.89356881873897" text-anchor="middle" fill="#333">!(op == OP_HLT)</text>
+<line x1="166.56509701858067" y1="459.89356881873897" x2="290.0" y2="80.0" stroke="#555" marker-end="url(#arrow)"/>
+<path d="M76.27813157801774,207.1064311812611 C56.278131578017735,173.1064311812611 124.27813157801774,173.1064311812611 104.27813157801774,207.1064311812611" fill="none" stroke="#555" marker-end="url(#arrow)"/>
+<path d="M276.0,62.0 C256.0,28.0 324.0,28.0 304.0,62.0" fill="none" stroke="#555" marker-end="url(#arrow)"/>
+<line x1="489.7218684219822" y1="225.10643118126103" x2="290.0" y2="80.0" stroke="#555" marker-end="url(#arrow)"/>
+<line x1="413.4349029814193" y1="459.89356881873897" x2="290.0" y2="80.0" stroke="#555" marker-end="url(#arrow)"/>
+<line x1="166.56509701858067" y1="459.89356881873897" x2="290.0" y2="80.0" stroke="#555" marker-end="url(#arrow)"/>
+<line x1="90.27813157801774" y1="225.1064311812611" x2="290.0" y2="80.0" stroke="#555" marker-end="url(#arrow)"/>
+<rect x="238.0" y="62.0" width="104" height="36" rx="18" fill="#e8f4e8" stroke="#446" stroke-width="1.2"/>
+<text x="290.0" y="84.0" text-anchor="middle" font-weight="bold">FETCH</text>
+<rect x="437.7218684219822" y="207.10643118126103" width="104" height="36" rx="18" fill="#e8eef8" stroke="#446" stroke-width="1.2"/>
+<text x="489.7218684219822" y="229.10643118126103" text-anchor="middle" font-weight="bold">DECODE</text>
+<rect x="361.4349029814193" y="441.89356881873897" width="104" height="36" rx="18" fill="#e8eef8" stroke="#446" stroke-width="1.2"/>
+<text x="413.4349029814193" y="463.89356881873897" text-anchor="middle" font-weight="bold">EXECUTE</text>
+<rect x="114.56509701858067" y="441.89356881873897" width="104" height="36" rx="18" fill="#e8eef8" stroke="#446" stroke-width="1.2"/>
+<text x="166.56509701858067" y="463.89356881873897" text-anchor="middle" font-weight="bold">WRITEBACK</text>
+<rect x="38.278131578017735" y="207.1064311812611" width="104" height="36" rx="18" fill="#e8eef8" stroke="#446" stroke-width="1.2"/>
+<text x="90.27813157801774" y="229.1064311812611" text-anchor="middle" font-weight="bold">HALT</text>
+</svg>
