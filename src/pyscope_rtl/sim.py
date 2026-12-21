@@ -183,8 +183,9 @@ def run_testbench(
             log_parts.append(f"[verilator build failed: exit {rc} / ビルド失敗]\n")
             return SimResult(False, "".join(log_parts), _newest_waveform(workdir), command)
         exe = obj_dir / "sim"
-        if not exe.exists() and (obj_dir / "sim.exe").exists():
-            exe = obj_dir / "sim.exe"  # Windows
+        for cand in ("sim.exe", "sim.bat"):
+            if not exe.exists() and (obj_dir / cand).exists():
+                exe = obj_dir / cand  # Windows
         if not exe.exists():
             log_parts.append(f"[built binary not found: {exe} / 実行ファイルがありません]\n")
             return SimResult(False, "".join(log_parts), _newest_waveform(workdir), command)
