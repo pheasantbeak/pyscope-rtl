@@ -272,6 +272,32 @@ def info(
 
 
 @app.command()
+def why(
+    signal: str = typer.Argument(..., help="hierarchical signal, e.g. cpu.pc"),
+    wave_file: str = typer.Argument(..., help="waveform file (VCD/FSDB/SHM/FST)"),
+    files: list[str] = typer.Argument(..., help="SV files/folders/filelists"),
+    time: int = typer.Option(..., "--time", "-t", help="cursor time (waveform units)"),
+    depth: int = typer.Option(4, "--depth", help="how many driver levels to trace"),
+    top: str = typer.Option("", "--top", help="top module name"),
+    as_json: bool = typer.Option(False, "--json", help="JSON output"),
+):
+    """Explain why a signal has its value at a waveform time."""
+    from .wave import Waveform
+    from .wave_import import convert_waveform
+    from .why import explain, format_text
+
+    design = load_design(files, top=top)
+    result = convert_waveform(wave_file)
+    if not result.ok:
+        typer.echo(result.log, err=True)
+        raise typer.Exit(code=2)
+    wave = Waveform(str(result.vcd_path))
+    node = explain(design, wave, signal, time, depth=depth)
+    _emit(node.to_dict(), as_json,
+          format_text(node, unit=wave.timescale_unit))
+
+
+@app.command()
 def doc(
     files: list[str] = typer.Argument(..., help="SV files/folders/filelists"),
     top: str = typer.Option("", "--top", help="top module name"),
